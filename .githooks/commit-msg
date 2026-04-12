@@ -1,0 +1,10 @@
+#!/bin/sh
+# Drops trailing "Made-with: …" attribution lines from commit messages.
+# Enable once per clone: git config core.hooksPath .githooks
+MSG_FILE="$1"
+TMP="${MSG_FILE}.scalemind.tmp"
+# Match the exact trailer some IDEs append (case-insensitive).
+if grep -qiE '^Made-with:[[:space:]]*Cursor[[:space:]]*$' "$MSG_FILE"; then
+  grep -viE '^Made-with:[[:space:]]*Cursor[[:space:]]*$' "$MSG_FILE" > "$TMP" && mv "$TMP" "$MSG_FILE"
+fi
+exit 0
