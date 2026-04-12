@@ -3,7 +3,7 @@
 # Flow (stateless, no DB):
 #   1) predict       – Python → tier + simulated EC2 type + ASG desired hint
 #   2) aws_ec2_demo  – Prints AWS CLI examples (no AWS creds required)
-#   3) scaled_run    – GitHub-hosted runner + build placeholder
+#   3) scaled_run    – Dynamic runner + pytest (predictor unit tests)
 #
 # AWS: ScaleMind maps workload to EC2 instance types (e.g. t3.micro for small /
 # free-tier demos). Real provisioning uses AWS CLI/SDK + ASG (see docs/ and scripts/).
@@ -112,7 +112,16 @@ jobs:
           echo "  see scripts/aws_autoscaling_example.sh and docs/AWS_EC2_AUTOSCALING.md"
           echo "::endgroup::"
 
-      - name: Placeholder build/test (replace with your pipeline)
-        run: |
-          echo "Replace this step with npm test, pytest, mvn, docker build, etc."
-          echo "The predictor already consumed GitHub API metrics; no local state."
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies and pytest
+        run: pip install -r requirements.txt pytest
+
+      - name: Run unit tests (predictor, no network)
+        run: pytest tests/ -q --tb=short
+
+      - name: Verify predictor entrypoint
+        run: python -m py_compile scale_predictor.py
