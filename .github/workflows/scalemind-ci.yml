@@ -1,0 +1,90 @@
+# ScaleMind – AI-Driven CI/CD Auto-Scaling System
+#
+# Flow (stateless, no DB):
+#   1) predict  – Python collects GitHub API signals, estimates duration & tier
+#   2) scaled_run – downstream job uses dynamic runs-on + prints IaaS simulation
+#
+# Cloud note: GitHub-hosted runners are ephemeral VMs (IaaS-style capacity from
+# GitHub's pool). Self-hosted runners map tiers to your own VM SKUs.
+
+name: ScaleMind CI
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: scalemind-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  predict:
+    name: Predict workload & runner tier
+    runs-on: ubuntu-latest
+    outputs:
+      predicted_duration_min: ${{ steps.predictor.outputs.predicted_duration_min }}
+      runner_tier: ${{ steps.predictor.outputs.runner_tier }}
+      runs_on: ${{ steps.predictor.outputs.runs_on }}
+      simulated_vcpu: ${{ steps.predictor.outputs.simulated_vcpu }}
+      simulated_memory_gb: ${{ steps.predictor.outputs.simulated_memory_gb }}
+      file_count: ${{ steps.predictor.outputs.file_count }}
+      test_file_count: ${{ steps.predictor.outputs.test_file_count }}
+      repo_size_kb: ${{ steps.predictor.outputs.repo_size_kb }}
+      model_notes: ${{ steps.predictor.outputs.model_notes }}
+    steps:
+      - name: Checkout repository (read predictor & deps only)
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run ScaleMind predictor
+        id: predictor
+        env:
+          # Prefer fine-grained PAT in org secrets for cross-repo or stricter scopes.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_API_URL: ${{ github.api_url }}
+          SCALEMIND_HTTP_TIMEOUT: "45"
+        run: python scale_predictor.py
+
+  scaled_run:
+    name: Scaled workload (dynamic runner + IaaS demo)
+    needs: predict
+    runs-on: ${{ needs.predict.outputs.runs_on }}
+    env:
+      SCALE_TIER: ${{ needs.predict.outputs.runner_tier }}
+      PREDICTED_MIN: ${{ needs.predict.outputs.predicted_duration_min }}
+      SIM_VCPU: ${{ needs.predict.outputs.simulated_vcpu }}
+      SIM_MEM_GIB: ${{ needs.predict.outputs.simulated_memory_gb }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cloud allocation summary (IaaS simulation)
+        run: |
+          set -euo pipefail
+          echo "::group::ScaleMind – simulated cloud allocation"
+          echo "Runner tier (decision engine): ${SCALE_TIER}"
+          echo "Predicted job duration (min): ${PREDICTED_MIN}"
+          echo "Mapped compute (would request on IaaS): ${SIM_VCPU} vCPU, ${SIM_MEM_GIB} GiB RAM"
+          echo "Actual GitHub-hosted runner: $(uname -a)"
+          echo "Auto-scaling behavior: predictor ran on ubuntu-latest; this job reused"
+          echo "  the same label for portability. In production, map tier → VM SKU or"
+          echo "  larger GitHub-hosted runner SKU / self-hosted pool."
+          echo "::endgroup::"
+
+      - name: Placeholder build/test (replace with your pipeline)
+        run: |
+          echo "Replace this step with npm test, pytest, mvn, docker build, etc."
+          echo "The predictor already consumed GitHub API metrics; no local state."
