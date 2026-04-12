@@ -27,16 +27,6 @@ python scale_predictor.py
 
 - `docs/AWS_EC2_AUTOSCALING.md` — Auto Scaling, Free Tier notes, CLI flow.
 
-## Git hooks (optional)
-
-After cloning:
-
-```bash
-git config core.hooksPath .githooks
-```
-
-This strips trailing `Made-with:` attribution lines from commit messages when present.
-
 ## Extending
 
 Add your real build (Docker, `npm test`, etc.) after the pytest step in `.github/workflows/scalemind-ci.yml`.
