@@ -493,6 +493,8 @@ def write_github_output(result: PredictionResult, signals: RepoSignals, model_no
     safe_notes = model_notes.replace("\n", " ").strip()
     if len(safe_notes) > 512:
         safe_notes = safe_notes[:509] + "..."
+    # Avoid '=' in values: some parsers treat every '=' as a delimiter (breaks job outputs).
+    safe_notes = safe_notes.replace("=", ":")
 
     lines = {
         "predicted_duration_min": f"{result.predicted_duration_min:.4f}",

@@ -100,13 +100,13 @@ jobs:
 
       - name: Cloud allocation summary (IaaS simulation)
         run: |
-          set -euo pipefail
+          set -eo pipefail
           echo "::group::ScaleMind – simulated cloud allocation"
-          echo "Runner tier (decision engine): ${SCALE_TIER}"
-          echo "Predicted job duration (min): ${PREDICTED_MIN}"
-          echo "Mapped compute (abstract IaaS target): ${SIM_VCPU} vCPU, ${SIM_MEM_GIB} GiB RAM"
-          echo "Simulated AWS EC2 launch profile: ${EC2_INSTANCE_TYPE} (ASG desired hint: ${AWS_ASG_DESIRED})"
-          echo "Free-tier typical (small tier / t3.micro path): ${AWS_FREE_TIER}"
+          echo "Runner tier (decision engine): ${SCALE_TIER:-}"
+          echo "Predicted job duration (min): ${PREDICTED_MIN:-}"
+          echo "Mapped compute (abstract IaaS target): ${SIM_VCPU:-} vCPU, ${SIM_MEM_GIB:-} GiB RAM"
+          echo "Simulated AWS EC2 launch profile: ${EC2_INSTANCE_TYPE:-} (ASG desired hint: ${AWS_ASG_DESIRED:-})"
+          echo "Free-tier typical (small tier / t3.micro path): ${AWS_FREE_TIER:-}"
           echo "Actual GitHub-hosted runner: $(uname -a)"
           echo "Production: feed EC2_INSTANCE_TYPE + ASG desired to AWS CLI or OIDC-based Actions role;"
           echo "  see scripts/aws_autoscaling_example.sh and docs/AWS_EC2_AUTOSCALING.md"
@@ -117,11 +117,10 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install dependencies and pytest
-        run: pip install -r requirements.txt pytest
-
-      - name: Run unit tests (predictor, no network)
-        run: pytest tests/ -q --tb=short
-
-      - name: Verify predictor entrypoint
-        run: python -m py_compile scale_predictor.py
+      - name: Install deps, run tests, verify syntax
+        run: |
+          set -eo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pytest
+          python -m pytest tests/ -q --tb=short
+          python -m py_compile scale_predictor.py
