@@ -17,21 +17,42 @@
       "vcpu": 2,
       "memory_gib": 4.0
     },
+    "aws_ec2_autoscaling": {
+      "instance_type": "t3.micro",
+      "vcpu": 2,
+      "memory_gib": 1.0,
+      "free_tier_typical": true,
+      "asg_desired_capacity_suggestion": 1
+    },
     "model_notes": "blended(reg=5.98m, median_history=6.40m, w_hist=0.55, n_runs=12)"
   }
 }
-2026-04-12T10:15:03Z | INFO     | scalemind | Appended 9 keys to GITHUB_OUTPUT
+2026-04-12T10:15:03Z | INFO     | scalemind | Appended 14 keys to GITHUB_OUTPUT
 2026-04-12T10:15:03Z | INFO     | scalemind | --- Auto-scaling simulation (IaaS) ---
 2026-04-12T10:15:03Z | INFO     | scalemind | Would provision ephemeral compute: 2 vCPU, 4.0 GiB RAM (tier=small)
 2026-04-12T10:15:03Z | INFO     | scalemind | GitHub Actions runs-on mapping (portable): ubuntu-latest
-2026-04-12T10:15:03Z | INFO     | scalemind | Model: blended(reg=5.98m, median_history=6.40m, w_hist=0.55, n_runs=12) | tier=small from predicted=6.21m (adjusted_score=6.21); IaaS simulation: 2 vCPU, 4.0 GiB RAM
+2026-04-12T10:15:03Z | INFO     | scalemind | AWS EC2 Auto Scaling (simulated): type=t3.micro desired_capacity=1 free_tier_typical=True
+2026-04-12T10:15:03Z | INFO     | scalemind | Model: blended(reg=5.98m, median_history=6.40m, w_hist=0.55, n_runs=12) | tier=small from predicted=6.21m (adjusted_score=6.21); IaaS simulation: 2 vCPU, 4.0 GiB RAM; AWS EC2: t3.micro (ASG desired=1)
+
+--- GitHub Actions: job aws_ec2_demo (excerpt) ---
+ScaleMind – AWS EC2 Auto Scaling (CLI examples)
+Predicted mapping → instance type: t3.micro
+Suggested ASG desired capacity: 1
+Region: us-east-1
+=== 1) Scale an Auto Scaling group (preferred for fleets) ===
+aws autoscaling set-desired-capacity \
+  --auto-scaling-group-name "scalemind-demo-asg" \
+  --desired-capacity 1 \
+  --honor-cooldown \
+  --region "us-east-1"
 
 --- GitHub Actions: job scaled_run (excerpt) ---
 ScaleMind – simulated cloud allocation
 Runner tier (decision engine): small
 Predicted job duration (min): 6.2142
-Mapped compute (would request on IaaS): 2 vCPU, 4.0 GiB RAM
+Mapped compute (abstract IaaS target): 2 vCPU, 4.0 GiB RAM
+Simulated AWS EC2 launch profile: t3.micro (ASG desired hint: 1)
+Free-tier typical (small tier / t3.micro path): true
 Actual GitHub-hosted runner: Linux ... x86_64 GNU/Linux
-Auto-scaling behavior: predictor ran on ubuntu-latest; this job reused
-  the same label for portability. In production, map tier → VM SKU or
-  larger GitHub-hosted runner SKU / self-hosted pool.
+Production: feed EC2_INSTANCE_TYPE + ASG desired to AWS CLI or OIDC-based Actions role;
+  see scripts/aws_autoscaling_example.sh and docs/AWS_EC2_AUTOSCALING.md

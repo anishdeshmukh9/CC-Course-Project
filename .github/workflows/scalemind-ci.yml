@@ -1,11 +1,12 @@
 # ScaleMind – AI-Driven CI/CD Auto-Scaling System
 #
 # Flow (stateless, no DB):
-#   1) predict  – Python collects GitHub API signals, estimates duration & tier
-#   2) scaled_run – downstream job uses dynamic runs-on + prints IaaS simulation
+#   1) predict       – Python → tier + simulated EC2 type + ASG desired hint
+#   2) aws_ec2_demo  – Prints AWS CLI examples (no AWS creds required)
+#   3) scaled_run    – GitHub-hosted runner + build placeholder
 #
-# Cloud note: GitHub-hosted runners are ephemeral VMs (IaaS-style capacity from
-# GitHub's pool). Self-hosted runners map tiers to your own VM SKUs.
+# AWS: ScaleMind maps workload to EC2 instance types (e.g. t3.micro for small /
+# free-tier demos). Real provisioning uses AWS CLI/SDK + ASG (see docs/ and scripts/).
 
 name: ScaleMind CI
 
@@ -32,6 +33,9 @@ jobs:
       runs_on: ${{ steps.predictor.outputs.runs_on }}
       simulated_vcpu: ${{ steps.predictor.outputs.simulated_vcpu }}
       simulated_memory_gb: ${{ steps.predictor.outputs.simulated_memory_gb }}
+      ec2_instance_type: ${{ steps.predictor.outputs.ec2_instance_type }}
+      aws_asg_desired_capacity: ${{ steps.predictor.outputs.aws_asg_desired_capacity }}
+      aws_free_tier_typical: ${{ steps.predictor.outputs.aws_free_tier_typical }}
       file_count: ${{ steps.predictor.outputs.file_count }}
       test_file_count: ${{ steps.predictor.outputs.test_file_count }}
       repo_size_kb: ${{ steps.predictor.outputs.repo_size_kb }}
@@ -58,6 +62,26 @@ jobs:
           SCALEMIND_HTTP_TIMEOUT: "45"
         run: python scale_predictor.py
 
+  aws_ec2_demo:
+    name: AWS EC2 Auto Scaling (CLI examples)
+    needs: predict
+    runs-on: ubuntu-latest
+    env:
+      EC2_INSTANCE_TYPE: ${{ needs.predict.outputs.ec2_instance_type }}
+      AWS_ASG_DESIRED_CAPACITY: ${{ needs.predict.outputs.aws_asg_desired_capacity }}
+      AWS_REGION: us-east-1
+      AUTO_SCALING_GROUP_NAME: scalemind-demo-asg
+      # Set repo secret + uncomment to verify AWS identity in CI (optional):
+      # SCALEMIND_AWS_EXECUTE: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Simulate EC2 / ASG actions via AWS CLI examples
+        run: |
+          chmod +x scripts/aws_autoscaling_example.sh
+          ./scripts/aws_autoscaling_example.sh
+
   scaled_run:
     name: Scaled workload (dynamic runner + IaaS demo)
     needs: predict
@@ -67,6 +91,9 @@ jobs:
       PREDICTED_MIN: ${{ needs.predict.outputs.predicted_duration_min }}
       SIM_VCPU: ${{ needs.predict.outputs.simulated_vcpu }}
       SIM_MEM_GIB: ${{ needs.predict.outputs.simulated_memory_gb }}
+      EC2_INSTANCE_TYPE: ${{ needs.predict.outputs.ec2_instance_type }}
+      AWS_ASG_DESIRED: ${{ needs.predict.outputs.aws_asg_desired_capacity }}
+      AWS_FREE_TIER: ${{ needs.predict.outputs.aws_free_tier_typical }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -77,11 +104,12 @@ jobs:
           echo "::group::ScaleMind – simulated cloud allocation"
           echo "Runner tier (decision engine): ${SCALE_TIER}"
           echo "Predicted job duration (min): ${PREDICTED_MIN}"
-          echo "Mapped compute (would request on IaaS): ${SIM_VCPU} vCPU, ${SIM_MEM_GIB} GiB RAM"
+          echo "Mapped compute (abstract IaaS target): ${SIM_VCPU} vCPU, ${SIM_MEM_GIB} GiB RAM"
+          echo "Simulated AWS EC2 launch profile: ${EC2_INSTANCE_TYPE} (ASG desired hint: ${AWS_ASG_DESIRED})"
+          echo "Free-tier typical (small tier / t3.micro path): ${AWS_FREE_TIER}"
           echo "Actual GitHub-hosted runner: $(uname -a)"
-          echo "Auto-scaling behavior: predictor ran on ubuntu-latest; this job reused"
-          echo "  the same label for portability. In production, map tier → VM SKU or"
-          echo "  larger GitHub-hosted runner SKU / self-hosted pool."
+          echo "Production: feed EC2_INSTANCE_TYPE + ASG desired to AWS CLI or OIDC-based Actions role;"
+          echo "  see scripts/aws_autoscaling_example.sh and docs/AWS_EC2_AUTOSCALING.md"
           echo "::endgroup::"
 
       - name: Placeholder build/test (replace with your pipeline)

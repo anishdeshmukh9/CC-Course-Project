@@ -23,6 +23,19 @@ That mapping is the *decision layer* on top of IaaS: you choose an instance type
 (or runner label) based on predicted demand — the same pattern used by cloud
 auto-scaling groups, where metrics drive scale-out/scale-in of VM fleets.
 
+AWS EC2 Auto Scaling (how ScaleMind ties in)
+--------------------------------------------
+Amazon EC2 Auto Scaling maintains an **Auto Scaling group (ASG)** tied to a
+**launch template** (AMI, instance type, security groups). ScaleMind does not
+call the AWS API from Python (keeps the core stateless and dependency-light);
+instead it emits an **EC2 instance type** and **desired capacity hint** that
+your pipeline or an operator feeds to **AWS CLI** (or boto3 elsewhere), e.g.:
+
+  • ``aws autoscaling set-desired-capacity`` — scale the ASG in/out
+  • ``aws ec2 run-instances`` — ad-hoc VM launch (labs; ASG is preferred for fleets)
+
+See ``docs/AWS_EC2_AUTOSCALING.md`` and ``scripts/aws_autoscaling_example.sh``.
+
 Auto-scaling simulation
 -----------------------
 Real auto-scalers observe metrics (CPU, queue depth, job duration) and adjust
@@ -30,6 +43,8 @@ capacity. Here we *simulate* that loop by:
   1) Pulling signals from GitHub (repo size, file counts, recent run times).
   2) Estimating the next job duration with a lightweight model.
   3) Emitting a tier + human-readable “would provision” profile for logs.
+  4) Mapping the tier to a **concrete EC2 instance type** and ASG **desired
+     capacity** suggestion for AWS-style scale-out demos.
 
 References: GitHub REST API https://docs.github.com/en/rest
 """
@@ -39,9 +54,9 @@ from __future__ import annotations
 import json
 import logging
 import os
-from datetime import datetime
 import re
 import sys
+from datetime import datetime
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
@@ -98,6 +113,23 @@ class RepoSignals:
 
 
 @dataclass
+class Ec2ScalingProfile:
+    """
+    Concrete EC2 SKU + ASG hint for AWS Auto Scaling demos.
+
+    ``free_tier_typical``: True when the type is commonly covered by the
+    AWS Free Tier for *new* accounts (e.g. t3.micro Linux in eligible regions
+    for 12 months — always confirm in AWS docs for your account/region).
+    """
+
+    instance_type: str
+    vcpu: int
+    memory_gib: float
+    free_tier_typical: bool
+    asg_desired_capacity: int
+
+
+@dataclass
 class PredictionResult:
     """Outputs consumed by GitHub Actions (and operators)."""
 
@@ -106,6 +138,7 @@ class PredictionResult:
     runs_on: str  # concrete label for runs-on (portable default)
     simulated_vcpu: int
     simulated_memory_gb: float
+    ec2: Ec2ScalingProfile
     model_notes: str
 
 
@@ -358,6 +391,47 @@ def predict(signals: RepoSignals) -> Tuple[float, str]:
 
 
 # ---------------------------------------------------------------------------
+# AWS EC2 mapping – tier → instance type + ASG desired capacity (simulation)
+# ---------------------------------------------------------------------------
+def ec2_profile_for_tier(tier: str) -> Ec2ScalingProfile:
+    """
+    Map ScaleMind tier to an EC2 instance type suitable for CI/build workers.
+
+    Instance specs are the *official* sizes for the chosen types (not burstable
+    credits). For **small**, we pick **t3.micro** so demos can target **Free
+    Tier** (750 hours/month for eligible new accounts, first 12 months, in
+    supported regions — see AWS Free Tier documentation).
+
+    medium / large use compute-optimized **c6i** families as a realistic
+    “scale up for heavier jobs” story (not Free Tier).
+    """
+    if tier == "small":
+        return Ec2ScalingProfile(
+            instance_type="t3.micro",
+            vcpu=2,
+            memory_gib=1.0,
+            free_tier_typical=True,
+            asg_desired_capacity=1,
+        )
+    if tier == "medium":
+        return Ec2ScalingProfile(
+            instance_type="c6i.xlarge",
+            vcpu=4,
+            memory_gib=8.0,
+            free_tier_typical=False,
+            asg_desired_capacity=1,
+        )
+    # large
+    return Ec2ScalingProfile(
+        instance_type="c6i.2xlarge",
+        vcpu=8,
+        memory_gib=16.0,
+        free_tier_typical=False,
+        asg_desired_capacity=2,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Decision engine – map prediction → tier + simulated IaaS shape
 # ---------------------------------------------------------------------------
 def decide(
@@ -390,9 +464,11 @@ def decide(
         vcpu, mem = 8, 16.0
 
     runs_on = "ubuntu-latest"
+    ec2 = ec2_profile_for_tier(tier)
     notes = (
         f"tier={tier} from predicted={predicted_minutes:.2f}m (adjusted_score={score:.2f}); "
-        f"IaaS simulation: {vcpu} vCPU, {mem} GiB RAM"
+        f"IaaS simulation: {vcpu} vCPU, {mem} GiB RAM; "
+        f"AWS EC2: {ec2.instance_type} (ASG desired={ec2.asg_desired_capacity})"
     )
     return PredictionResult(
         predicted_duration_min=predicted_minutes,
@@ -400,6 +476,7 @@ def decide(
         runs_on=runs_on,
         simulated_vcpu=vcpu,
         simulated_memory_gb=mem,
+        ec2=ec2,
         model_notes=notes,
     )
 
@@ -423,6 +500,11 @@ def write_github_output(result: PredictionResult, signals: RepoSignals, model_no
         "runs_on": result.runs_on,
         "simulated_vcpu": str(result.simulated_vcpu),
         "simulated_memory_gb": f"{result.simulated_memory_gb:.1f}",
+        "ec2_instance_type": result.ec2.instance_type,
+        "ec2_vcpu": str(result.ec2.vcpu),
+        "ec2_memory_gib": f"{result.ec2.memory_gib:.1f}",
+        "aws_free_tier_typical": "true" if result.ec2.free_tier_typical else "false",
+        "aws_asg_desired_capacity": str(result.ec2.asg_desired_capacity),
         "file_count": str(signals.file_count),
         "test_file_count": str(signals.test_file_count),
         "repo_size_kb": str(signals.size_kb),
@@ -452,6 +534,13 @@ def print_json_summary(signals: RepoSignals, result: PredictionResult, model_not
             "simulated_iaas": {
                 "vcpu": result.simulated_vcpu,
                 "memory_gib": result.simulated_memory_gb,
+            },
+            "aws_ec2_autoscaling": {
+                "instance_type": result.ec2.instance_type,
+                "vcpu": result.ec2.vcpu,
+                "memory_gib": result.ec2.memory_gib,
+                "free_tier_typical": result.ec2.free_tier_typical,
+                "asg_desired_capacity_suggestion": result.ec2.asg_desired_capacity,
             },
             "model_notes": model_notes,
         },
@@ -509,6 +598,12 @@ def main() -> int:
         result.runner_tier,
     )
     log.info("GitHub Actions runs-on mapping (portable): %s", result.runs_on)
+    log.info(
+        "AWS EC2 Auto Scaling (simulated): type=%s desired_capacity=%s free_tier_typical=%s",
+        result.ec2.instance_type,
+        result.ec2.asg_desired_capacity,
+        result.ec2.free_tier_typical,
+    )
     log.info("Model: %s | %s", model_notes, result.model_notes)
     return 0
 
