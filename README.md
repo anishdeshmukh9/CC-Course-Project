@@ -30,3 +30,4 @@ python scale_predictor.py
 ## Extending
 
 Add your real build (Docker, `npm test`, etc.) after the pytest step in `.github/workflows/scalemind-ci.yml`.
+# CC-Course-Project
